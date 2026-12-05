@@ -6,10 +6,14 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      '/api': 'http://localhost:5000',
       '/projects': 'http://localhost:5000',
       '/assignments': 'http://localhost:5000',
-      '/about': 'http://localhost:5000',
+      '/project': 'http://localhost:5000',
       '/contact': 'http://localhost:5000',
     },
+  },
+  build: {
+    outDir: 'dist',
   },
 });
