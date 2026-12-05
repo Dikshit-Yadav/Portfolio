@@ -1,350 +1,191 @@
 const express = require('express');
 const mongoose = require('mongoose');
 const multer = require('multer');
-const bodyParser = require('body-parser');
-const Project = require('./models/Project');
-const Mproject = require("./models/MajorProject")
-const path = require('path');
-const app = express();
 const nodemailer = require('nodemailer');
-const port = 5000;
+const path = require('path');
 const sharp = require('sharp');
+const Project = require('./models/Project');
+const Mproject = require('./models/MajorProject');
 
-const storage = multer.memoryStorage();
-// const storage = multer.diskStorage({
-//   destination: (req, file, cb) => {
-//     cb(null, 'uploads/');
-//   },
-//   filename: (req, file, cb) => {
-//     const ext = path.extname(file.originalname);
-//     const uniqueName = `${Date.now()}-${Math.round(Math.random() * 1E9)}${ext}`;
-//     cb(null, uniqueName);
-//   }
-// });
+const app = express();
+const port = Number(process.env.PORT) || 5000;
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    if (!file.mimetype.startsWith('image/')) {
+      return callback(new Error('Please upload an image file.'));
+    }
+    callback(null, true);
+  },
+});
 
-// const upload = multer({ storage});
-const upload = multer({ storage: storage });
-
-main().then(res => {
-  console.log("Succesfully Connected.");
-}).catch(err => {
-  console.log(err);
-})
-
-async function main() {
-  await mongoose.connect("mongodb+srv://2004dikshityadav:pRmbupBnazgNPyrt@cluster0.nyw7aq0.mongodb.net/portfolioDB?retryWrites=true&w=majority&appName=Cluster0");
-}
-
-//ejs
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, 'views'));
-
-//middleware
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
-app.use( express.static('uploads'));
+app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'uploads')));
+app.use('/api', require('./routes/api'));
 
+function parseTechnologies(value) {
+  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
+  return String(value || '').split(',').map((item) => item.trim()).filter(Boolean);
+}
 
-//home 
-app.get('/', async (req, res) => {
+async function imageAsDataUrl(file) {
+  if (!file) return '';
+  const compressed = await sharp(file.buffer).resize({ width: 800, withoutEnlargement: true }).jpeg({ quality: 70 }).toBuffer();
+  return `data:image/jpeg;base64,${compressed.toString('base64')}`;
+}
+
+function registerProjectRoutes({ Model, collectionPath, singularPath, viewName, listViewName, title }) {
+  app.get(collectionPath, async (req, res, next) => {
+    try {
+      const projects = await Model.find().sort({ _id: -1 });
+      res.render(listViewName, { title, projects, adminMode: req.query.admin === 'true' });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get(`${singularPath}/new`, (_req, res) => {
+    res.render('new', { title: `Add New ${title}`, route: singularPath });
+  });
+
+  app.post(singularPath, upload.single('image'), async (req, res, next) => {
+    try {
+      const project = new Model({
+        name: req.body.name,
+        description: req.body.description,
+        liveDemo: req.body.liveDemo,
+        githubLink: req.body.githubLink,
+        technologies: parseTechnologies(req.body.technologies),
+        image: await imageAsDataUrl(req.file),
+      });
+      await project.save();
+      res.redirect(collectionPath);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get(`${singularPath}/:id/edit`, async (req, res, next) => {
+    try {
+      const project = await Model.findById(req.params.id);
+      if (!project) return res.status(404).send('Project not found');
+      res.render('edit', { title, project, route: singularPath });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post(`${singularPath}/:id/edit`, upload.single('image'), async (req, res, next) => {
+    try {
+      const project = await Model.findById(req.params.id);
+      if (!project) return res.status(404).send('Project not found');
+      project.name = req.body.name;
+      project.description = req.body.description;
+      project.liveDemo = req.body.liveDemo;
+      project.githubLink = req.body.githubLink;
+      project.technologies = parseTechnologies(req.body.technologies);
+      if (req.file) project.image = await imageAsDataUrl(req.file);
+      await project.save();
+      res.redirect(collectionPath);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post(`${singularPath}/:id/delete`, async (req, res, next) => {
+    try {
+      await Model.findByIdAndDelete(req.params.id);
+      res.redirect(collectionPath);
+    } catch (error) {
+      next(error);
+    }
+  });
+}
+
+app.get('/', async (_req, res, next) => {
   try {
     const projects = await Mproject.find().sort({ _id: -1 }).limit(4);
-    const adminMode = req.query.admin === "true";
-    res.render('index', { title: "My Portfolio", projects, adminMode});
-  } catch (err) {
-    console.error("Error fetching projects:", err);
-    res.status(500).send("Internal Server Error");
+    res.render('index', { title: 'My Portfolio', projects, adminMode: false });
+  } catch (error) {
+    next(error);
   }
 });
 
-app.get('/about', (req, res) => {
-  res.render('about', { title: "About Me" })
+app.get('/about', (_req, res) => res.render('about', { title: 'About Me' }));
+app.get('/contact', (_req, res) => res.render('contact', { title: 'Contact', successMessage: null, errorMessage: null }));
+
+registerProjectRoutes({
+  Model: Project,
+  collectionPath: '/assignments',
+  singularPath: '/assignments',
+  listViewName: 'projects',
+  title: 'Assignments',
+});
+registerProjectRoutes({
+  Model: Mproject,
+  collectionPath: '/projects',
+  singularPath: '/project',
+  listViewName: 'Mproject',
+  title: 'Projects',
 });
 
-app.get('/contact', (req, res) => {
-  res.render('contact', { title: "Contact",successMessage: "successMessage",
-    errorMessage: "errorMessage" }
-  )
-});
-
-app.get('/assignments', async (req, res) => {
-  const projects = await Project.find();
-  const adminMode = req.query.admin === "true";
-  res.render('projects', { title: "Projects", projects,adminMode });
-});
-
-//new assignment
-app.get('/assignments/new', (req, res) => {
-  res.render('new', { title: "Add New Assignment", route: "/assignments" });
-});
-
-//new route
-// app.post('/projects', upload.single('image'), async (req, res) => {
-//   const { name, description, liveDemo, githubLink, technologies } = req.body;
-
-//    // Convert uploaded image to Base64
-//   let imageBase64 = "";
-//   if (req.file) {
-//     try {
-//       // Compress image using sharp
-//       const compressedBuffer = await sharp(req.file.buffer)
-//         .resize({ width: 800 })  // Resize image width to 800px (you can change this)
-//         .jpeg({ quality: 70 })   // Compress quality (0-100)
-//         .toBuffer();
-
-//       // Convert compressed buffer to Base64
-//       const base64Data = compressedBuffer.toString('base64');
-//       imageBase64 = `data:image/jpeg;base64,${base64Data}`;
-//     } catch (err) {
-//       console.error("Error processing image:", err);
-//       return res.status(500).send("Image processing error");
-//     }
-//   }
-
-//   const project = new Project({
-//     name,
-//     description,
-//     liveDemo,
-//     githubLink,
-//     image: imageBase64,
-//     technologies: technologies.split(',').map(t => t.trim())
-//   });
-//   await project.save();
-//   res.redirect('/projects');
-// });
-app.post('/assignments', upload.single('image'), async (req, res) => {
-  const { name, description, liveDemo, githubLink, technologies } = req.body;
-
-  let imageBase64 = "";
-  if (req.file) {
-    try {
-      const compressedBuffer = await sharp(req.file.buffer)
-        .resize({ width: 800 })
-        .jpeg({ quality: 70 })
-        .toBuffer();
-
-      imageBase64 = `data:image/jpeg;base64,${compressedBuffer.toString('base64')}`;
-    } catch (err) {
-      console.error("Error processing image:", err);
-      return res.status(500).send("Image processing error");
-    }
-  }
-
-  const project = new Project({
-    name,
-    description,
-    liveDemo,
-    githubLink,
-    image: imageBase64,
-    technologies: technologies.split(',').map(t => t.trim())
-  });
-  await project.save();
-  res.redirect('/assignments');
-});
-
-
-//delete
-app.post('/assignments/:id/delete', async (req, res) => {
-  try {
-    await Project.findByIdAndDelete(req.params.id);
-    res.redirect('/assignments');
-  } catch (err) {
-    console.error("Error deleting project:", err);
-    res.status(500).send("Internal Server Error");
-  }
-});
-
-//edit file
-app.get('/assignments/:id/edit', async (req, res) => {
-  try {
-    const project = await Project.findById(req.params.id);
-    res.render('edit', { title: "Assignment", project, route:"/assignments" });
-  } catch (err) {
-    console.error("Error fetching project:", err);
-    res.status(500).send("Internal Server Error");
-  }
-});
-
-//edit route
-app.post('/assignments/:id/edit', upload.single('image'), async (req, res) => {
-  const { name, description, githubLink, liveDemo, technologies } = req.body;
-
-  try {
-    const project = await Project.findById(req.params.id);
-    let imageBase64 = project.image; 
-
-    if (req.file) {
-      const compressedBuffer = await sharp(req.file.buffer)
-        .resize({ width: 800 })
-        .jpeg({ quality: 70 })
-        .toBuffer();
-
-      imageBase64 = `data:image/jpeg;base64,${compressedBuffer.toString('base64')}`;
-    }
-
-    const updatedData = {
-      name,
-      description,
-      githubLink,
-      liveDemo,
-      technologies: technologies ? technologies.split(',').map(t => t.trim()) : [],
-      image: imageBase64
-    };
-
-    // if (req.file) {
-    //   updatedData.image = req.file.filename;
-    // } else {
-    //   updatedData.image = project.image;
-    // }
-
-    await Project.findByIdAndUpdate(req.params.id, updatedData);
-    res.redirect('/assignments');
-  } catch (err) {
-    console.error('Error updating project:', err);
-    res.status(500).send('Error updating project');
-  }
-});
-
-//contact
-app.post('/contact', (req, res) => {
+app.post('/contact', async (req, res, next) => {
   const { name, email, message } = req.body;
+  const mailUser = process.env.MAIL_USER;
+  const mailPassword = process.env.MAIL_APP_PASSWORD;
+  const mailTo = process.env.MAIL_TO || mailUser;
 
-  const transporter = nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-      user: '2004dikshityadav@gmail.com',
-      pass: 'hfbp bxux iecx nlxj'  
-    }
-  });
-
-  const mailOptions = {
-    from: '2004dikshityadav@gmail.com',
-    to: email,  
-    subject: `New message from ${name}`,
-    text: `You received a message from ${name} (${email}):\n\n${message}`
-  };
-
-  transporter.sendMail(mailOptions, (error, info) => {
-    if (error) {
-      res.render('contact', {
-        title: "Contact",
-        successMessage: null,
-        errorMessage: 'There was an error sending your message. Please try again.'
-      });
-    } else {
-      res.render('contact', {
-        title: "Contact",
-        successMessage: 'Your message was sent successfully!',
-        errorMessage: null
-      });
-    }
-  });
-});
-
-
-//show projects
-app.get('/projects', async (req, res) => {
-  const projects = await Mproject.find();
-  const adminMode = req.query.admin === "true";
-  res.render('Mproject', { title: "Projects", projects,adminMode });
-});
-
-//new Mproject
-app.get('/project/new', (req, res) => {
-  res.render('new', { title: "Add New Project", route: "/project" });
-});
-//create project
-app.post('/project', upload.single('image'), async (req, res) => {
-  const { name, description, liveDemo, githubLink, technologies } = req.body;
-
-  let imageBase64 = "";
-  if (req.file) {
-    try {
-      const compressedBuffer = await sharp(req.file.buffer)
-        .resize({ width: 800 })
-        .jpeg({ quality: 70 })
-        .toBuffer();
-
-      imageBase64 = `data:image/jpeg;base64,${compressedBuffer.toString('base64')}`;
-    } catch (err) {
-      console.error("Error processing image:", err);
-      return res.status(500).send("Image processing error");
-    }
+  if (!mailUser || !mailPassword || !mailTo) {
+    const errorMessage = 'Contact email is not configured on the server.';
+    if (req.is('application/json')) return res.status(503).json({ error: errorMessage });
+    return res.status(503).render('contact', { title: 'Contact', successMessage: null, errorMessage });
   }
-
-  const project = new Mproject({
-    name,
-    description,
-    liveDemo,
-    githubLink,
-    image: imageBase64,
-    technologies: technologies.split(',').map(t => t.trim())
-  });
-  await project.save();
-  res.redirect('/projects');
-});
-
-//delete project
-app.post('/project/:id/delete', async (req, res) => {
-  try {
-    await Mproject.findByIdAndDelete(req.params.id);
-    res.redirect('/projects');
-  } catch (err) {
-    console.error("Error deleting project:", err);
-    res.status(500).send("Internal Server Error");
-  }
-});
-
-//edit file
-app.get('/project/:id/edit', async (req, res) => {
-  try {
-    const project = await Mproject.findById(req.params.id);
-    res.render('edit', { title: "Project", project, route: "/project" });
-  } catch (err) {
-    console.error("Error fetching project:", err);
-    res.status(500).send("Internal Server Error");
-  }
-});
-
-//edit route
-app.post('/project/:id/edit', upload.single('image'), async (req, res) => {
-  const { name, description, githubLink, liveDemo, technologies } = req.body;
 
   try {
-    const project = await Mproject.findById(req.params.id);
-    let imageBase64 = project.image; 
-
-    if (req.file) {
-      const compressedBuffer = await sharp(req.file.buffer)
-        .resize({ width: 800 })
-        .jpeg({ quality: 70 })
-        .toBuffer();
-
-      imageBase64 = `data:image/jpeg;base64,${compressedBuffer.toString('base64')}`;
-    }
-
-    const updatedData = {
-      name,
-      description,
-      githubLink,
-      liveDemo,
-      technologies: technologies ? technologies.split(',').map(t => t.trim()) : [],
-      image: imageBase64
-    };
-
-    // if (req.file) {
-    //   updatedData.image = req.file.filename;
-    // } else {
-    //   updatedData.image = project.image;
-    // }
-
-    await Mproject.findByIdAndUpdate(req.params.id, updatedData);
-    res.redirect('/projects');
-  } catch (err) {
-    console.error('Error updating project:', err);
-    res.status(500).send('Error updating project');
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: { user: mailUser, pass: mailPassword },
+    });
+    await transporter.sendMail({
+      from: mailUser,
+      to: mailTo,
+      replyTo: email,
+      subject: `New portfolio message from ${name}`,
+      text: `From: ${name} (${email})\n\n${message}`,
+    });
+    const successMessage = 'Your message was sent successfully!';
+    if (req.is('application/json')) return res.json({ successMessage });
+    res.render('contact', { title: 'Contact', successMessage, errorMessage: null });
+  } catch (error) {
+    if (req.is('application/json')) return res.status(502).json({ error: 'There was an error sending your message. Please try again.' });
+    next(error);
   }
 });
 
+app.use((error, req, res, _next) => {
+  console.error(error);
+  const status = error.name === 'CastError' ? 400 : (error.code === 'LIMIT_FILE_SIZE' ? 413 : 500);
+  const message = status === 413 ? 'Image must be 5 MB or smaller.' : (status === 400 ? 'Invalid project ID.' : 'Internal Server Error');
+  if (req.path.startsWith('/api/')) return res.status(status).json({ error: message });
+  res.status(status).send(message);
+});
 
-app.listen(port, () => console.log(`Server running at http://localhost:${port}`));
+async function start() {
+  if (!process.env.MONGODB_URI) {
+    console.error('MONGODB_URI is not configured. Database-backed pages and APIs will be unavailable.');
+  } else {
+    await mongoose.connect(process.env.MONGODB_URI);
+    console.log('Connected to MongoDB.');
+  }
+  app.listen(port, () => console.log(`Server running at http://localhost:${port}`));
+}
+
+start().catch((error) => {
+  console.error('Unable to start server:', error.message);
+  process.exitCode = 1;
+});

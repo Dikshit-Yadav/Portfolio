@@ -1,8 +1,8 @@
 # React migration
 
-The new React frontend lives in `client/`; the existing Express/EJS application remains available while its server-side features are migrated. The React page uses reusable, React Bits–inspired `SpotlightCard` and scroll-reveal effects, with responsive layouts and reduced-motion support.
+The React frontend lives in `client/` and uses Vite, React Router, and React Bits–inspired Spotlight Card and reveal interactions. The Express/EJS UI is retained for legacy admin form routes while those workflows are migrated.
 
-## Run the React frontend
+## Run locally
 
 ```sh
 cd client
@@ -10,10 +10,21 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:5173>. To build a static production bundle, run `npm run build`; Vite writes it to the repository's `dist/` directory. `npm run preview` serves that build locally.
+Open <http://localhost:5173>. Start the Express API separately from the repository root with `npm start` (or `node index.js`). Set `MONGODB_URI` in the server environment before starting it. Vite proxies `/api/*` requests to `http://localhost:5000`.
 
-The navigation's Projects and About links currently point to the existing Express routes. When developing the React app, those routes are proxied to `http://localhost:5000`; start the legacy app separately with `npm start` from the repository root. This is an incremental migration: project administration and EJS routes are not yet React/API implementations.
+## Project APIs
 
-## Important security note
+- `GET /api/projects?limit=20` — list major projects (maximum limit: 100).
+- `GET /api/projects/:id` — retrieve one major project.
+- `GET /api/assignments?limit=20` — list assignments (maximum limit: 100).
+- `GET /api/assignments/:id` — retrieve one assignment.
 
-The existing `index.js` contains database and email credentials in source code. Treat them as exposed: rotate/revoke them immediately and move secrets into environment variables before deploying. Do not copy those credentials into the React app; browser code is public.
+These are public, read-only endpoints for the React project pages. Existing EJS admin CRUD routes remain in place; there are no new write APIs in this change.
+
+## Server environment
+
+- `MONGODB_URI` — MongoDB connection string (required for database routes).
+- `MAIL_USER`, `MAIL_APP_PASSWORD` — optional Gmail SMTP credentials for the existing contact form.
+- `MAIL_TO` — optional recipient address; defaults to `MAIL_USER`.
+
+Rotate any credentials that were previously committed in `index.js`; do not put server secrets in the React client or commit them to the repository.
