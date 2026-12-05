@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowUpRight, Github, Globe } from 'lucide-react';
-import { useLocation } from 'react-router-dom';
+import { ArrowUpRight, Github, Globe, Settings2 } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
 
 function ProjectCard({ project }) {
   return (
@@ -38,29 +38,19 @@ export default function ProjectsPage({ kind = 'major' }) {
         return data;
       })
       .then(setProjects)
-      .catch((fetchError) => {
-        if (fetchError.name !== 'AbortError') setError(fetchError.message);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
+      .catch((fetchError) => { if (fetchError.name !== 'AbortError') setError(fetchError.message); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [apiPath, location.search]);
 
-  const adminMode = new URLSearchParams(location.search).get('admin') === 'true';
   return (
-    <main className="page-shell">
-      <section className="inner-page">
-        <span className="eyebrow">{isAssignment ? 'LEARNING / PRACTICE' : 'SELECTED / WORK'}</span>
-        <div className="page-title-row">
-          <h1>{isAssignment ? 'My assignments' : 'Selected projects'}<span className="accent">.</span></h1>
-          {adminMode && <a className="button button-primary" href={isAssignment ? '/assignments/new' : '/project/new'}>Add new <ArrowUpRight size={15} /></a>}
-        </div>
-        {loading && <p className="page-status" role="status">Loading {isAssignment ? 'assignments' : 'projects'}...</p>}
-        {error && <p className="page-status error-status" role="alert">{error}</p>}
-        {!loading && !error && projects.length === 0 && <p className="page-status">No {isAssignment ? 'assignments' : 'projects'} available yet.</p>}
-        <div className="portfolio-grid">{projects.map((project) => <ProjectCard key={project._id} project={project} />)}</div>
-      </section>
-    </main>
+    <main className="page-shell"><section className="inner-page">
+      <span className="eyebrow">{isAssignment ? 'LEARNING / PRACTICE' : 'SELECTED / WORK'}</span>
+      <div className="page-title-row"><h1>{isAssignment ? 'My assignments' : 'Selected projects'}<span className="accent">.</span></h1><Link className="manage-link" to={isAssignment ? '/admin/assignments' : '/admin/projects'}><Settings2 size={15} /> Manage</Link></div>
+      {loading && <p className="page-status" role="status">Loading {isAssignment ? 'assignments' : 'projects'}...</p>}
+      {error && <p className="page-status error-status" role="alert">{error}</p>}
+      {!loading && !error && projects.length === 0 && <p className="page-status">No {isAssignment ? 'assignments' : 'projects'} available yet.</p>}
+      <div className="portfolio-grid">{projects.map((project) => <ProjectCard key={project._id} project={project} />)}</div>
+    </section></main>
   );
 }
